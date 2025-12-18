@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VKD - Verifiable Key Directory</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+      .tree-node {
+        transition: all 0.3s ease;
+      }
+      .tree-node.empty {
+        fill: #374151;
+        stroke: #4b5563;
+      }
+      .tree-node.has-data {
+        fill: #10b981;
+        stroke: #059669;
+      }
+      .tree-node.deleted {
+        fill: #ef4444;
+        stroke: #dc2626;
+      }
+      .tree-node.highlighted {
+        stroke: #fbbf24;
+        stroke-width: 3px;
+      }
+      .tree-link {
+        stroke: #4b5563;
+        stroke-width: 1.5px;
+        fill: none;
+      }
+      .tree-link.highlighted {
+        stroke: #fbbf24;
+        stroke-width: 3px;
+      }
+      .node-label {
+        font-size: 10px;
+        fill: #9ca3af;
+      }
+      .phase-indicator {
+        transition: all 0.3s ease;
+      }
+      .phase-indicator.active {
+        transform: scale(1.1);
+        box-shadow: 0 0 20px rgba(59, 130, 246, 0.5);
+      }
+      @keyframes pulse {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.5;
+        }
+      }
+      .animate-pulse-slow {
+        animation: pulse 2s ease-in-out infinite;
+      }
+    </style>
+  </head>
+  <body class="bg-gray-900 text-white min-h-screen">
+    <div class="container mx-auto px-4 py-8">
+      <!-- Header -->
+      <div class="text-center mb-8">
+        <h1 class="text-4xl font-bold text-blue-400 mb-2">
+          Verifiable Key Directory (VKD)
+        </h1>
+        <p class="text-gray-400 text-lg">
+          "We don't prove the file is gone; we prove the key is gone.<br />
+          And without the key, the file is just noise."
+        </p>
+      </div>
+
+      <!-- Phase Indicators -->
+      <div class="flex justify-center gap-4 mb-8">
+        <div
+          id="phase1"
+          class="phase-indicator bg-gray-800 rounded-lg p-4 text-center w-48"
+        >
+          <div class="text-2xl mb-2">📤</div>
+          <div class="font-semibold text-green-400">Phase 1</div>
+          <div class="text-sm text-gray-400">Upload</div>
+        </div>
+        <div class="flex items-center text-gray-600">→</div>
+        <div
+          id="phase2"
+          class="phase-indicator bg-gray-800 rounded-lg p-4 text-center w-48"
+        >
+          <div class="text-2xl mb-2">🗑️</div>
+          <div class="font-semibold text-red-400">Phase 2</div>
+          <div class="text-sm text-gray-400">Deletion</div>
+        </div>
+        <div class="flex items-center text-gray-600">→</div>
+        <div
+          id="phase3"
+          class="phase-indicator bg-gray-800 rounded-lg p-4 text-center w-48"
+        >
+          <div class="text-2xl mb-2">✅</div>
+          <div class="font-semibold text-blue-400">Phase 3</div>
+          <div class="text-sm text-gray-400">Verification</div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- Left Panel: File Operations -->
+        <div class="space-y-6">
+          <!-- Upload Section -->
+          <div class="bg-gray-800 rounded-lg p-6">
+            <h2 class="text-xl font-semibold mb-4 text-green-400">
+              📤 Upload File
+            </h2>
+            <div class="space-y-4">
+              <div>
+                <label class="block text-sm text-gray-400 mb-2"
+                  >File Name</label
+                >
+                <input
+                  type="text"
+                  id="filename"
+                  class="w-full bg-gray-700 rounded px-3 py-2 text-white"
+                  placeholder="secret_document.txt"
+                />
+              </div>
+              <div>
+                <label class="block text-sm text-gray-400 mb-2">Content</label>
+                <textarea
+                  id="content"
+                  rows="4"
+                  class="w-full bg-gray-700 rounded px-3 py-2 text-white"
+                  placeholder="Enter sensitive data here..."
+                ></textarea>
+              </div>
+              <button
+                onclick="uploadFile()"
+                class="w-full bg-green-600 hover:bg-green-700 rounded py-2 font-semibold transition"
+              >
+                🔐 Encrypt & Upload
+              </button>
+            </div>
+          </div>
+
+          <!-- Files List -->
+          <div class="bg-gray-800 rounded-lg p-6">
+            <h2 class="text-xl font-semibold mb-4 text-blue-400">
+              📁 Your Files
+            </h2>
+            <div id="filesList" class="space-y-2">
+              <p class="text-gray-500 text-sm">No files uploaded yet</p>
+            </div>
+          </div>
+
+          <!-- Transparency Log -->
+          <div class="bg-gray-800 rounded-lg p-6">
+            <h2 class="text-xl font-semibold mb-4 text-purple-400">
+              📜 Transparency Log
+            </h2>
+            <div
+              id="transparencyLog"
+              class="space-y-2 max-h-48 overflow-y-auto"
+            >
+              <p class="text-gray-500 text-sm">Log entries will appear here</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Center Panel: Merkle Tree Visualization -->
+        <div class="lg:col-span-2">
+          <div class="bg-gray-800 rounded-lg p-6">
+            <div class="flex justify-between items-center mb-4">
+              <h2 class="text-xl font-semibold text-yellow-400">
+                🌳 Sparse Merkle Tree
+              </h2>
+              <div class="text-sm">
+                <span class="text-gray-400">Epoch:</span>
+                <span id="currentEpoch" class="text-yellow-400 font-mono"
+                  >0</span
+                >
+                <span class="text-gray-400 ml-4">Root:</span>
+                <span id="currentRoot" class="text-yellow-400 font-mono"
+                  >...</span
+                >
+              </div>
+            </div>
+
+            <!-- Legend -->
+            <div class="flex gap-4 mb-4 text-sm">
+              <div class="flex items-center gap-2">
+                <div class="w-4 h-4 rounded-full bg-gray-600"></div>
+                <span class="text-gray-400">Empty</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <div class="w-4 h-4 rounded-full bg-green-500"></div>
+                <span class="text-gray-400">Has Key</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <div class="w-4 h-4 rounded-full bg-red-500"></div>
+                <span class="text-gray-400">Deleted (Zero)</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <div
+                  class="w-4 h-4 rounded-full border-2 border-yellow-400"
+                ></div>
+                <span class="text-gray-400">Proof Path</span>
+              </div>
+            </div>
+
+            <div
+              id="treeContainer"
+              class="bg-gray-900 rounded-lg"
+              style="height: 400px"
+            >
+              <svg id="treeSvg" width="100%" height="100%"></svg>
+            </div>
+          </div>
+
+          <!-- Action Result Panel -->
+          <div id="resultPanel" class="bg-gray-800 rounded-lg p-6 mt-6 hidden">
+            <h2 id="resultTitle" class="text-xl font-semibold mb-4">Result</h2>
+            <div id="resultContent" class="text-gray-300"></div>
+          </div>
+
+          <!-- Verification Panel -->
+          <div
+            id="verificationPanel"
+            class="bg-gray-800 rounded-lg p-6 mt-6 hidden"
+          >
+            <h2 class="text-xl font-semibold mb-4 text-blue-400">
+              ✅ Verification Checks
+            </h2>
+            <div id="verificationChecks" class="space-y-3"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      let treeData = null;
+      let deletedIndices = new Set();
+
+      // Initialize
+      document.addEventListener("DOMContentLoaded", () => {
+        loadStatus();
+        loadTree();
+      });
+
+      async function loadStatus() {
+        try {
+          const response = await fetch("/api/status");
+          const data = await response.json();
+          updateFilesList(data.uploads);
+          updateTransparencyLog(data.transparency_log);
+          document.getElementById("currentEpoch").textContent =
+            data.key_authority.current_epoch;
+          document.getElementById("currentRoot").textContent =
+            data.key_authority.current_root.substring(0, 16) + "...";
+        } catch (error) {
+          console.error("Error loading status:", error);
+        }
+      }
+
+      async function loadTree() {
+        try {
+          const response = await fetch("/api/tree");
+          treeData = await response.json();
+          renderTree(treeData);
+        } catch (error) {
+          console.error("Error loading tree:", error);
+        }
+      }
+
+      function renderTree(data) {
+        const svg = d3.select("#treeSvg");
+        svg.selectAll("*").remove();
+
+        const container = document.getElementById("treeContainer");
+        const width = container.clientWidth;
+        const height = container.clientHeight;
+
+        const margin = { top: 40, right: 20, bottom: 40, left: 20 };
+        const innerWidth = width - margin.left - margin.right;
+        const innerHeight = height - margin.top - margin.bottom;
+
+        const g = svg
+          .append("g")
+          .attr("transform", `translate(${margin.left}, ${margin.top})`);
+
+        const depth = data.depth;
+        const levels = data.levels;
+
+        // Calculate positions
+        const levelHeight = innerHeight / depth;
+        const nodes = [];
+        const links = [];
+
+        levels.forEach((level, levelIndex) => {
+          const nodeWidth = innerWidth / level.length;
+          level.forEach((node, nodeIndex) => {
+            const x = nodeWidth * (nodeIndex + 0.5);
+            const y = levelHeight * levelIndex;
+
+            nodes.push({
+              ...node,
+              x: x,
+              y: y,
+              levelIndex: levelIndex,
+            });
+
+            // Create links to children
+            if (levelIndex < depth) {
+              const leftChildIndex = nodeIndex * 2;
+              const rightChildIndex = nodeIndex * 2 + 1;
+              const childNodeWidth = innerWidth / (level.length * 2);
+
+              links.push({
+                source: { x: x, y: y },
+                target: {
+                  x: childNodeWidth * (leftChildIndex + 0.5),
+                  y: y + levelHeight,
+                },
+              });
+              links.push({
+                source: { x: x, y: y },
+                target: {
+                  x: childNodeWidth * (rightChildIndex + 0.5),
+                  y: y + levelHeight,
+                },
+              });
+            }
+          });
+        });
+
+        // Draw links
+        g.selectAll(".tree-link")
+          .data(links)
+          .enter()
+          .append("line")
+          .attr("class", "tree-link")
+          .attr("x1", (d) => d.source.x)
+          .attr("y1", (d) => d.source.y + 15)
+          .attr("x2", (d) => d.target.x)
+          .attr("y2", (d) => d.target.y - 15);
+
+        // Draw nodes
+        const nodeGroups = g
+          .selectAll(".node-group")
+          .data(nodes)
+          .enter()
+          .append("g")
+          .attr("class", "node-group")
+          .attr("transform", (d) => `translate(${d.x}, ${d.y})`);
+
+        nodeGroups
+          .append("circle")
+          .attr("class", (d) => {
+            let classes = "tree-node";
+            if (d.is_leaf) {
+              if (deletedIndices.has(d.index)) {
+                classes += " deleted";
+              } else if (d.has_data) {
+                classes += " has-data";
+              } else {
+                classes += " empty";
+              }
+            } else {
+              classes += d.is_empty ? " empty" : " has-data";
+            }
+            return classes;
+          })
+          .attr("r", (d) => (d.is_leaf ? 12 : 10))
+          .attr("data-index", (d) => d.index)
+          .attr("data-level", (d) => d.level);
+
+        // Add labels for leaf nodes
+        nodeGroups
+          .filter((d) => d.is_leaf)
+          .append("text")
+          .attr("class", "node-label")
+          .attr("y", 25)
+          .attr("text-anchor", "middle")
+          .text((d) => d.index);
+
+        // Add hash labels for root
+        nodeGroups
+          .filter((d) => d.level === 0)
+          .append("text")
+          .attr("class", "node-label")
+          .attr("y", -20)
+          .attr("text-anchor", "middle")
+          .text((d) => "Root: " + d.hash);
+      }
+
+      async function uploadFile() {
+        const filename =
+          document.getElementById("filename").value || "untitled.txt";
+        const content = document.getElementById("content").value;
+
+        if (!content) {
+          alert("Please enter some content");
+          return;
+        }
+
+        setActivePhase("phase1");
+
+        const formData = new FormData();
+        formData.append("filename", filename);
+        formData.append("content", content);
+
+        try {
+          const response = await fetch("/api/upload", {
+            method: "POST",
+            body: formData,
+          });
+          const result = await response.json();
+
+          if (result.error) {
+            showResult("error", "Upload Failed", result.error);
+            return;
+          }
+
+          showResult(
+            "success",
+            "✅ File Uploaded Successfully",
+            `
+                    <div class="space-y-2">
+                        <p><span class="text-gray-400">File ID:</span> <code class="text-green-400">${result.file_id}</code></p>
+                        <p><span class="text-gray-400">Leaf Index:</span> <code class="text-yellow-400">${result.leaf_index}</code></p>
+                        <p><span class="text-gray-400">Epoch:</span> <code class="text-blue-400">${result.epoch}</code></p>
+                        <p><span class="text-gray-400">Original Size:</span> ${result.size} bytes</p>
+                        <p><span class="text-gray-400">Encrypted Size:</span> ${result.encrypted_size} bytes</p>
+                        <p class="text-green-400 mt-4">🔐 File encrypted and key registered in Merkle Tree</p>
+                    </div>
+                `
+          );
+
+          // Clear form
+          document.getElementById("filename").value = "";
+          document.getElementById("content").value = "";
+
+          // Update tree and status
+          if (result.tree) {
+            treeData = result.tree;
+            renderTree(treeData);
+            highlightLeaf(result.leaf_index, "has-data");
+          }
+          loadStatus();
+        } catch (error) {
+          showResult("error", "Error", error.message);
+        }
+      }
+
+      async function deleteFile(fileId, leafIndex) {
+        if (
+          !confirm(
+            "Are you sure you want to delete this file? This will perform cryptographic erasure."
+          )
+        ) {
+          return;
+        }
+
+        setActivePhase("phase2");
+
+        try {
+          const response = await fetch(`/api/delete/${fileId}`, {
+            method: "POST",
+          });
+          const result = await response.json();
+
+          if (result.error) {
+            showResult("error", "Deletion Failed", result.error);
+            return;
+          }
+
+          deletedIndices.add(leafIndex);
+
+          showResult(
+            "deletion",
+            "🗑️ Key Deleted - Cryptographic Erasure Complete",
+            `
+                    <div class="space-y-2">
+                        <p><span class="text-gray-400">File ID:</span> <code class="text-red-400">${
+                          result.file_id
+                        }</code></p>
+                        <p><span class="text-gray-400">Leaf Index:</span> <code class="text-yellow-400">${
+                          result.leaf_index
+                        }</code></p>
+                        <p><span class="text-gray-400">Old Epoch:</span> ${
+                          result.epoch - 1
+                        } → <span class="text-gray-400">New Epoch:</span> <span class="text-blue-400">${
+              result.epoch
+            }</span></p>
+                        <p><span class="text-gray-400">Old Root:</span> <code class="text-gray-500">${result.old_root.substring(
+                          0,
+                          16
+                        )}...</code></p>
+                        <p><span class="text-gray-400">New Root:</span> <code class="text-green-400">${result.new_root.substring(
+                          0,
+                          16
+                        )}...</code></p>
+                        <p class="text-red-400 mt-4">⚠️ Leaf set to ZERO - Key is cryptographically gone!</p>
+                        <button onclick="verifyDeletion('${fileId}')" 
+                                class="mt-4 bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded">
+                            ✅ Verify Deletion
+                        </button>
+                    </div>
+                `
+          );
+
+          // Update tree
+          if (result.tree) {
+            treeData = result.tree;
+            renderTree(treeData);
+            highlightLeaf(leafIndex, "deleted");
+          }
+          loadStatus();
+        } catch (error) {
+          showResult("error", "Error", error.message);
+        }
+      }
+
+      async function verifyDeletion(fileId) {
+        setActivePhase("phase3");
+
+        try {
+          const response = await fetch(`/api/verify/${fileId}`);
+          const result = await response.json();
+
+          const checksHtml = Object.entries(result.checks)
+            .map(
+              ([check, passed]) => `
+                    <div class="flex items-center gap-3 p-3 bg-gray-700 rounded">
+                        <span class="${
+                          passed ? "text-green-400" : "text-red-400"
+                        } text-xl">
+                            ${passed ? "✓" : "✗"}
+                        </span>
+                        <span class="text-gray-300">${formatCheckName(
+                          check
+                        )}</span>
+                    </div>
+                `
+            )
+            .join("");
+
+          document.getElementById("verificationChecks").innerHTML = checksHtml;
+          document
+            .getElementById("verificationPanel")
+            .classList.remove("hidden");
+
+          showResult(
+            result.verified ? "success" : "error",
+            result.verified
+              ? "✅ Deletion Verified!"
+              : "❌ Verification Failed",
+            `<p class="text-gray-300">${result.message}</p>`
+          );
+
+          // Try recovery to demonstrate impossibility
+          const recoveryResponse = await fetch(`/api/recovery/${fileId}`);
+          const recoveryResult = await recoveryResponse.json();
+
+          document.getElementById("resultContent").innerHTML += `
+                    <div class="mt-6 p-4 bg-gray-700 rounded">
+                        <h3 class="text-lg font-semibold text-purple-400 mb-2">🔓 Recovery Attempt</h3>
+                        <p><span class="text-gray-400">Ciphertext Exists:</span> 
+                            <span class="${
+                              recoveryResult.ciphertext_exists
+                                ? "text-green-400"
+                                : "text-red-400"
+                            }">
+                                ${
+                                  recoveryResult.ciphertext_exists
+                                    ? "Yes (" +
+                                      recoveryResult.ciphertext_size +
+                                      " bytes)"
+                                    : "No"
+                                }
+                            </span>
+                        </p>
+                        <p><span class="text-gray-400">Key Available:</span> 
+                            <span class="${
+                              recoveryResult.key_available
+                                ? "text-green-400"
+                                : "text-red-400"
+                            }">
+                                ${recoveryResult.key_available ? "Yes" : "No"}
+                            </span>
+                        </p>
+                        <p><span class="text-gray-400">Recovery Possible:</span> 
+                            <span class="${
+                              recoveryResult.recovery_possible
+                                ? "text-green-400"
+                                : "text-red-400"
+                            }">
+                                ${
+                                  recoveryResult.recovery_possible
+                                    ? "Yes"
+                                    : "No"
+                                }
+                            </span>
+                        </p>
+                        <p class="text-gray-400 mt-2 text-sm">${
+                          recoveryResult.message
+                        }</p>
+                    </div>
+                `;
+        } catch (error) {
+          showResult("error", "Error", error.message);
+        }
+      }
+
+      function formatCheckName(check) {
+        const names = {
+          leaf_is_empty: "Merkle Leaf is EMPTY (Zero)",
+          key_inaccessible: "Key is Inaccessible",
+          root_in_log: "Root Published in Transparency Log",
+          ciphertext_exists: "Ciphertext Still Exists (Crypto Erasure)",
+        };
+        return names[check] || check;
+      }
+
+      function updateFilesList(uploads) {
+        const container = document.getElementById("filesList");
+
+        if (!uploads || uploads.length === 0) {
+          container.innerHTML =
+            '<p class="text-gray-500 text-sm">No files uploaded yet</p>';
+          return;
+        }
+
+        container.innerHTML = uploads
+          .map(
+            (file) => `
+                <div class="bg-gray-700 rounded p-3 ${
+                  file.status === "deleted" ? "opacity-50" : ""
+                }">
+                    <div class="flex justify-between items-start">
+                        <div>
+                            <p class="font-medium text-sm">${file.filename}</p>
+                            <p class="text-xs text-gray-400">Index: ${
+                              file.leaf_index
+                            } | Epoch: ${file.epoch}</p>
+                        </div>
+                        <div class="flex gap-2">
+                            ${
+                              file.status !== "deleted"
+                                ? `
+                                <button onclick="deleteFile('${file.file_id}', ${file.leaf_index})" 
+                                        class="text-red-400 hover:text-red-300 text-sm">
+                                    🗑️
+                                </button>
+                            `
+                                : `
+                                <span class="text-red-400 text-xs">DELETED</span>
+                            `
+                            }
+                        </div>
+                    </div>
+                </div>
+            `
+          )
+          .join("");
+      }
+
+      function updateTransparencyLog(log) {
+        const container = document.getElementById("transparencyLog");
+
+        if (!log || !log.entries || log.entries.length === 0) {
+          container.innerHTML =
+            '<p class="text-gray-500 text-sm">No entries yet</p>';
+          return;
+        }
+
+        container.innerHTML = log.entries
+          .slice(-10)
+          .reverse()
+          .map(
+            (entry) => `
+                <div class="bg-gray-700 rounded p-2 text-xs">
+                    <div class="flex justify-between">
+                        <span class="text-purple-400">Epoch ${
+                          entry.epoch
+                        }</span>
+                        <span class="text-gray-500">${new Date(
+                          entry.timestamp * 1000
+                        ).toLocaleTimeString()}</span>
+                    </div>
+                    <p class="text-gray-400 truncate">Root: ${entry.root.substring(
+                      0,
+                      24
+                    )}...</p>
+                    ${
+                      entry.event
+                        ? `<p class="text-gray-500">${entry.event}</p>`
+                        : ""
+                    }
+                </div>
+            `
+          )
+          .join("");
+      }
+
+      function highlightLeaf(index, type) {
+        d3.selectAll(".tree-node")
+          .filter(function () {
+            return (
+              d3.select(this).attr("data-index") == index &&
+              d3.select(this).attr("data-level") == treeData.depth
+            );
+          })
+          .classed("highlighted", true)
+          .classed(type, true);
+      }
+
+      function setActivePhase(phaseId) {
+        document.querySelectorAll(".phase-indicator").forEach((el) => {
+          el.classList.remove("active");
+        });
+        document.getElementById(phaseId).classList.add("active");
+      }
+
+      function showResult(type, title, content) {
+        const panel = document.getElementById("resultPanel");
+        const titleEl = document.getElementById("resultTitle");
+        const contentEl = document.getElementById("resultContent");
+
+        panel.classList.remove("hidden");
+
+        const colors = {
+          success: "text-green-400",
+          error: "text-red-400",
+          deletion: "text-red-400",
+          info: "text-blue-400",
+        };
+
+        titleEl.className = `text-xl font-semibold mb-4 ${
+          colors[type] || colors.info
+        }`;
+        titleEl.textContent = title;
+        contentEl.innerHTML = content;
+      }
+    </script>
+  </body>
+</html>
